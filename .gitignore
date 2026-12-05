@@ -14,6 +14,7 @@ venv
 # Generated test outputs
 server/test_output*.wav
 server/test_input*.wav
+server/mic_test_latest.wav
 
 # Arduino build artifacts
 build/

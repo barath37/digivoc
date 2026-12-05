@@ -22,6 +22,7 @@ from gemini_service import (
 )
 
 FILLERS_DIR = Path(__file__).resolve().parent / "fillers"
+MIC_TEST_WAV = Path(__file__).resolve().parent / "mic_test_latest.wav"
 
 app = FastAPI(title="Digivoc Voice Assistant Server", version="0.1.0")
 
@@ -54,6 +55,35 @@ async def health() -> dict[str, Any]:
         for lang in ("English", "Tamil", "Hindi")
     }
     return {"status": "ok", "fillers": fillers}
+
+
+@app.post("/mic-test")
+async def mic_test(request: Request) -> JSONResponse:
+    """Phase 4 mic test: receive 16 kHz 16-bit mono PCM (or WAV) and save as WAV."""
+    t_start = time.perf_counter()
+    body = await request.body()
+    if not body:
+        raise HTTPException(status_code=400, detail="Empty audio body.")
+
+    sample_rate = int(request.headers.get("x-sample-rate", "16000"))
+    wav_bytes = body if body[:4] == b"RIFF" else pcm_to_wav(body, sample_rate=sample_rate)
+    MIC_TEST_WAV.write_bytes(wav_bytes)
+
+    duration_s = len(body) / (sample_rate * 2)
+    elapsed_ms = (time.perf_counter() - t_start) * 1000
+    print(
+        f"[/mic-test] Saved {MIC_TEST_WAV.name}: {len(body)} PCM bytes "
+        f"({duration_s:.2f}s @ {sample_rate} Hz) in {elapsed_ms:.0f} ms"
+    )
+    return JSONResponse(
+        {
+            "saved": str(MIC_TEST_WAV.name),
+            "bytes": len(body),
+            "sample_rate": sample_rate,
+            "duration_s": round(duration_s, 2),
+            "elapsed_ms": round(elapsed_ms, 1),
+        }
+    )
 
 
 @app.post("/ask")
