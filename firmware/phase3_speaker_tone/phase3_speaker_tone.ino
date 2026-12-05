@@ -12,7 +12,7 @@
 #define BUTTON_PIN   10
 
 #define SAMPLE_RATE  24000
-#define TONE_AMP     6000   // Safe, clear desk volume (max 32767)
+#define TONE_AMP     16000  // Clear desk volume (max 32767)
 #define CHUNK_SAMPLES 512
 
 I2SClass i2sOut;
@@ -34,13 +34,13 @@ void playTone(float freqHz, uint32_t durationMs) {
   uint32_t t0 = millis();
   uint32_t totalSamples = (SAMPLE_RATE * durationMs) / 1000;
   uint32_t generated = 0;
+  size_t totalWritten = 0;
   double phase = 0.0;
   const double phaseInc = (2.0 * M_PI * freqHz) / (double)SAMPLE_RATE;
 
   while (generated < totalSamples) {
     uint32_t count = min((uint32_t)CHUNK_SAMPLES, totalSamples - generated);
     for (uint32_t i = 0; i < count; i++) {
-      // Short 5ms fade-in/fade-out to avoid speaker clicks
       float env = 1.0f;
       uint32_t idx = generated + i;
       uint32_t fadeSamples = SAMPLE_RATE / 200; // 5 ms
@@ -53,7 +53,7 @@ void playTone(float freqHz, uint32_t durationMs) {
       phase += phaseInc;
       if (phase >= 2.0 * M_PI) phase -= 2.0 * M_PI;
     }
-    i2sOut.write((const uint8_t*)pcmBuf, count * sizeof(int16_t));
+    totalWritten += i2sOut.write((const uint8_t*)pcmBuf, count * sizeof(int16_t));
     generated += count;
   }
 
@@ -61,8 +61,8 @@ void playTone(float freqHz, uint32_t durationMs) {
   memset(pcmBuf, 0, sizeof(pcmBuf));
   i2sOut.write((const uint8_t*)pcmBuf, 256 * sizeof(int16_t));
 
-  Serial.printf("[spk] Played %.0f Hz for %lu ms (actual elapsed: %lu ms)\n",
-                freqHz, durationMs, millis() - t0);
+  Serial.printf("[spk] Played %.0f Hz for %lu ms (wrote %u bytes, elapsed: %lu ms)\n",
+                freqHz, durationMs, (unsigned)totalWritten, millis() - t0);
 }
 
 void playStartupChime() {
@@ -84,11 +84,11 @@ void setup() {
 
   uint32_t t0 = millis();
   i2sOut.setPins(AMP_BCLK_PIN, AMP_LRC_PIN, AMP_DIN_PIN, -1, -1);
-  if (!i2sOut.begin(I2S_MODE_STD, SAMPLE_RATE, I2S_DATA_BIT_WIDTH_16BIT, I2S_SLOT_MODE_MONO)) {
+  if (!i2sOut.begin(I2S_MODE_STD, SAMPLE_RATE, I2S_DATA_BIT_WIDTH_16BIT, I2S_SLOT_MODE_MONO, I2S_STD_SLOT_BOTH)) {
     Serial.printf("[i2s] Init FAILED after %lu ms\n", millis() - t0);
     while (true) delay(1000);
   }
-  Serial.printf("[i2s] TX ready (BCLK=%d LRC=%d DIN=%d, %d Hz 16-bit MONO) in %lu ms\n",
+  Serial.printf("[i2s] TX ready (BCLK=%d LRC=%d DIN=%d, %d Hz 16-bit MONO BOTH) in %lu ms\n",
                 AMP_BCLK_PIN, AMP_LRC_PIN, AMP_DIN_PIN, SAMPLE_RATE, millis() - t0);
 
   playStartupChime();
