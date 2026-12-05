@@ -31,8 +31,10 @@ SYSTEM_PROMPT = (
     "Listen to the user's audio question. "
     "1) Transcribe what they said. "
     "2) Identify the spoken language as one of: English, Tamil, or Hindi. "
-    "3) Give a clear, accurate, child-safe answer in that exact same language, "
-    "using at most 2 short sentences suitable for a 12-year-old."
+    "3) Write Hindi strictly in Devanagari script and Tamil strictly in Tamil script — never romanized. "
+    "4) Give a clear, accurate, child-safe answer in that exact same language: "
+    "give the direct fact first, use simple words for a 7th grader, and use at most 2 short sentences. "
+    "5) If the question is unclear or cannot be heard properly, politely ask the user to repeat it."
 )
 
 T = TypeVar("T")
@@ -160,7 +162,9 @@ def analyze_audio(wav_bytes: bytes) -> VoiceAnswer:
             contents=[
                 types.Part.from_bytes(data=wav_bytes, mime_type="audio/wav"),
                 "Transcribe this question, detect the language (English, Tamil, or Hindi), "
-                "and answer in at most 2 short child-safe sentences in that language.",
+                "write Hindi in Devanagari and Tamil in Tamil script (never romanized), "
+                "and answer with the direct fact first in at most 2 short, simple sentences for a 7th grader. "
+                "If unclear, ask to repeat it.",
             ],
             config=types.GenerateContentConfig(
                 system_instruction=SYSTEM_PROMPT,
