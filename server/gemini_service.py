@@ -1,0 +1,206 @@
+"""Gemini API helpers for audio understanding (STT+LLM) and TTS."""
+
+from __future__ import annotations
+
+import io
+import os
+import threading
+import wave
+from pathlib import Path
+from typing import Callable, Literal, TypeVar
+
+from dotenv import load_dotenv
+from google import genai
+from google.genai import types
+from pydantic import BaseModel, Field
+
+SERVER_DIR = Path(__file__).resolve().parent
+ROOT_DIR = SERVER_DIR.parent
+load_dotenv(SERVER_DIR / ".env")
+load_dotenv(ROOT_DIR / ".env")
+
+LLM_MODEL = "gemini-3.5-flash-lite"
+TTS_MODEL = "gemini-3.8-flash-lite-tts"
+DEFAULT_VOICE = "Kore"
+DEFAULT_TTS_SAMPLE_RATE = 24000
+
+SupportedLanguage = Literal["English", "Tamil", "Hindi"]
+
+SYSTEM_PROMPT = (
+    "You are a friendly, child-safe voice assistant for a 7th grade school science demo. "
+    "Listen to the user's audio question. "
+    "1) Transcribe what they said. "
+    "2) Identify the spoken language as one of: English, Tamil, or Hindi. "
+    "3) Give a clear, accurate, child-safe answer in that exact same language, "
+    "using at most 2 short sentences suitable for a 12-year-old."
+)
+
+T = TypeVar("T")
+_key_lock = threading.Lock()
+_active_key_index = 0
+
+
+class VoiceAnswer(BaseModel):
+    """Structured response from gemini-3.5-flash-lite."""
+
+    transcript: str = Field(description="Accurate transcription of the user's spoken question.")
+    language: SupportedLanguage = Field(description="Spoken language: English, Tamil, or Hindi.")
+    answer: str = Field(
+        description="Child-safe answer in the detected language, at most 2 short sentences."
+    )
+
+
+def get_api_keys() -> list[str]:
+    """Return ordered, deduplicated Gemini API keys from env/.env or raise RuntimeError."""
+    load_dotenv(SERVER_DIR / ".env", override=False)
+    load_dotenv(ROOT_DIR / ".env", override=False)
+
+    candidates: list[str] = []
+    primary = os.getenv("GEMINI_API_KEY") or os.getenv("GOOGLE_API_KEY")
+    if primary:
+        candidates.append(primary.strip())
+
+    multi = os.getenv("GEMINI_API_KEYS", "")
+    if multi:
+        candidates.extend(k.strip() for k in multi.split(","))
+
+    keys: list[str] = []
+    for key in candidates:
+        if key and key != "your_gemini_api_key_here" and key not in keys:
+            keys.append(key)
+
+    if not keys:
+        raise RuntimeError(
+            "GEMINI_API_KEY is not configured. Copy .env.example to .env and set your key."
+        )
+    return keys
+
+
+def _redact_keys(message: str, keys: list[str]) -> str:
+    """Scrub any API key strings from error messages before logging."""
+    redacted = message
+    for key in keys:
+        if key:
+            redacted = redacted.replace(key, "[REDACTED_KEY]")
+    return redacted
+
+
+def _run_with_key_fallback(operation: Callable[[str], T]) -> T:
+    """Run operation(api_key) with the active key, switching to the next only on failure."""
+    global _active_key_index
+    keys = get_api_keys()
+
+    with _key_lock:
+        start_idx = _active_key_index % len(keys)
+
+    last_exc: Exception | None = None
+    for offset in range(len(keys)):
+        idx = (start_idx + offset) % len(keys)
+        key = keys[idx]
+        try:
+            result = operation(key)
+            with _key_lock:
+                _active_key_index = idx
+            return result
+        except Exception as exc:
+            last_exc = exc
+            safe_err = _redact_keys(str(exc), keys)
+            print(f"[warn] Gemini key #{idx + 1}/{len(keys)} failed: {safe_err}")
+
+    assert last_exc is not None
+    raise RuntimeError(_redact_keys(str(last_exc), keys)) from last_exc
+
+
+def create_llm_client(api_key: str) -> genai.Client:
+    """Create a Gemini client for multimodal audio + structured JSON."""
+    return genai.Client(api_key=api_key)
+
+
+def create_tts_client(api_key: str) -> genai.Client:
+    """Create a Gemini v1beta client required for gemini-3.8-flash-lite-tts."""
+    return genai.Client(
+        api_key=api_key,
+        http_options=types.HttpOptions(api_version="v1beta"),
+    )
+
+
+def pcm_to_wav(
+    pcm_bytes: bytes,
+    sample_rate: int = 16000,
+    channels: int = 1,
+    sampwidth: int = 2,
+) -> bytes:
+    """Wrap raw signed little-endian PCM bytes in a standard RIFF WAV header."""
+    buf = io.BytesIO()
+    with wave.open(buf, "wb") as wf:
+        wf.setnchannels(channels)
+        wf.setsampwidth(sampwidth)
+        wf.setframerate(sample_rate)
+        wf.writeframes(pcm_bytes)
+    return buf.getvalue()
+
+
+def extract_raw_pcm(audio_bytes: bytes, default_rate: int = DEFAULT_TTS_SAMPLE_RATE) -> tuple[bytes, int]:
+    """Return (raw_pcm_bytes, sample_rate) from either WAV bytes or raw L16 PCM bytes."""
+    if audio_bytes[:4] == b"RIFF":
+        with wave.open(io.BytesIO(audio_bytes), "rb") as wf:
+            rate = wf.getframerate()
+            frames = wf.readframes(wf.getnframes())
+            return frames, rate
+    return audio_bytes, default_rate
+
+
+def analyze_audio(wav_bytes: bytes) -> VoiceAnswer:
+    """Run gemini-3.5-flash-lite on WAV audio and return structured transcript, language, answer."""
+
+    def _call(api_key: str) -> VoiceAnswer:
+        client = create_llm_client(api_key)
+        response = client.models.generate_content(
+            model=LLM_MODEL,
+            contents=[
+                types.Part.from_bytes(data=wav_bytes, mime_type="audio/wav"),
+                "Transcribe this question, detect the language (English, Tamil, or Hindi), "
+                "and answer in at most 2 short child-safe sentences in that language.",
+            ],
+            config=types.GenerateContentConfig(
+                system_instruction=SYSTEM_PROMPT,
+                response_mime_type="application/json",
+                response_schema=VoiceAnswer,
+                temperature=0.2,
+            ),
+        )
+        if response.parsed is None:
+            raise RuntimeError(f"Model returned unparseable response: {response.text!r}")
+        return response.parsed
+
+    return _run_with_key_fallback(_call)
+
+
+def synthesize_speech(text: str, voice_name: str = DEFAULT_VOICE) -> tuple[bytes, int]:
+    """Generate speech via gemini-3.8-flash-lite-tts and return (raw_pcm_bytes, sample_rate)."""
+
+    def _call(api_key: str) -> tuple[bytes, int]:
+        client = create_tts_client(api_key)
+        response = client.models.generate_content(
+            model=TTS_MODEL,
+            contents=text,
+            config=types.GenerateContentConfig(
+                response_modalities=["AUDIO"],
+                speech_config={
+                    "voice_config": {
+                        "prebuilt_voice_config": {
+                            "voice_name": voice_name,
+                        }
+                    }
+                },
+            ),
+        )
+        candidates = response.candidates or []
+        if not candidates or not candidates[0].content or not candidates[0].content.parts:
+            raise RuntimeError("TTS model returned no audio candidates.")
+        for part in candidates[0].content.parts:
+            if part.inline_data and part.inline_data.data:
+                return extract_raw_pcm(part.inline_data.data)
+        raise RuntimeError("TTS response contained no inline audio data.")
+
+    return _run_with_key_fallback(_call)

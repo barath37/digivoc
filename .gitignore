@@ -1,0 +1,21 @@
+# Secrets
+.env
+secrets.h
+**/secrets.h
+
+# Python
+__pycache__/
+*.py[cod]
+.venv
+venv
+**/.venv
+**/venv
+
+# Generated test outputs
+server/test_output*.wav
+server/test_input*.wav
+
+# Arduino build artifacts
+build/
+*.bin
+*.elf
