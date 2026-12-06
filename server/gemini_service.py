@@ -30,7 +30,9 @@ TTS_MODE: Literal["auto", "gemini", "local"] = os.getenv("TTS_MODE", "auto").str
 SupportedLanguage = Literal["English", "Tamil", "Hindi"]
 
 SYSTEM_PROMPT = (
-    "You are a friendly, child-safe voice assistant for a 7th grade school science demo. "
+    "You are Jarvis, a friendly, child-safe voice assistant for a 7th grade school science demo. "
+    "When asked your name, always reply that your name is Jarvis "
+    "(in Hindi: जार्विस, in Tamil: ஜார்விஸ்). "
     "Listen to the user's audio question. "
     "1) Transcribe what they said. "
     "2) Identify the spoken language as one of: English, Tamil, or Hindi. "
@@ -197,7 +199,8 @@ def _answer_via_ollama(transcript: str, language: SupportedLanguage) -> str:
                 raise RuntimeError("No local Ollama models installed.")
             model = models[0]
         prompt = (
-            f"You are a friendly, child-safe 7th grade science demo assistant. "
+            f"You are Jarvis, a friendly, child-safe 7th grade science demo assistant. "
+            f"If asked your name, say your name is Jarvis (Hindi: जार्विस, Tamil: ஜார்விஸ்). "
             f"Answer this {language} question in {language} "
             "(Hindi in Devanagari, Tamil in Tamil script, never romanized), "
             "direct fact first, at most 2 short simple sentences (about 25 words each). "
