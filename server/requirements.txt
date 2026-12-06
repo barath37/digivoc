@@ -9,3 +9,5 @@ sounddevice>=0.5.0
 numpy>=1.26.0
 transformers>=4.45.0
 torch>=2.5.0
+protobuf>=7.36.1
+parler-tts @ git+https://github.com/huggingface/parler-tts.git

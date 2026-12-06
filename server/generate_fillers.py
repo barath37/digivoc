@@ -2,11 +2,12 @@
 
 from __future__ import annotations
 
+import argparse
 import json
 import time
 from pathlib import Path
 
-from gemini_service import DEFAULT_TTS_SAMPLE_RATE, pcm_to_wav, synthesize_speech
+from gemini_service import pcm_to_wav, synthesize_speech_with_fallback
 
 FILLERS_DIR = Path(__file__).resolve().parent / "fillers"
 
@@ -18,12 +19,23 @@ FILLER_PHRASES: dict[str, str] = {
 
 
 def main() -> None:
+    parser = argparse.ArgumentParser(description="Generate 'let me think' filler clips.")
+    parser.add_argument(
+        "--mode",
+        choices=("local", "gemini", "auto"),
+        default="local",
+        help="TTS provider mode (default: local, so fillers match local female voice).",
+    )
+    args = parser.parse_args()
+
     FILLERS_DIR.mkdir(parents=True, exist_ok=True)
     meta: dict[str, dict[str, int | str]] = {}
 
     for lang, phrase in FILLER_PHRASES.items():
         t0 = time.perf_counter()
-        pcm_bytes, sample_rate = synthesize_speech(phrase)
+        pcm_bytes, sample_rate, provider = synthesize_speech_with_fallback(
+            phrase, language=lang, tts_mode=args.mode
+        )
         elapsed_ms = (time.perf_counter() - t0) * 1000
 
         pcm_path = FILLERS_DIR / f"{lang.lower()}.pcm"
@@ -34,13 +46,14 @@ def main() -> None:
         duration_s = len(pcm_bytes) / (sample_rate * 2)
         meta[lang] = {
             "phrase": phrase,
+            "provider": provider,
             "sample_rate": sample_rate,
             "bytes": len(pcm_bytes),
             "duration_ms": round(duration_s * 1000),
         }
         print(
-            f"[filler] {lang}: {len(pcm_bytes)} bytes @ {sample_rate} Hz "
-            f"({duration_s:.2f}s) generated in {elapsed_ms:.0f} ms -> {pcm_path.name}"
+            f"[filler] {lang} ({provider}): {len(pcm_bytes)} bytes @ {sample_rate} Hz "
+            f"({duration_s:.2f}s) in {elapsed_ms:.0f} ms -> {pcm_path.name}"
         )
 
     meta_path = FILLERS_DIR / "metadata.json"

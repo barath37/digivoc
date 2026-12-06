@@ -15,10 +15,12 @@ import sounddevice as sd
 
 from gemini_service import (
     DEFAULT_TTS_SAMPLE_RATE,
+    TTS_MODE,
     analyze_audio,
     pcm_to_wav,
     synthesize_speech_with_fallback,
 )
+from local_tts import warmup_local_tts
 
 FILLERS_DIR = Path(__file__).resolve().parent / "fillers"
 MIC_SAMPLE_RATE = 16000
@@ -144,6 +146,9 @@ def main() -> None:
     for lang in ("english", "tamil", "hindi"):
         if not (FILLERS_DIR / f"{lang}.pcm").exists():
             print(f"[warn] Filler clip missing: fillers/{lang}.pcm (run generate_fillers.py)")
+
+    if TTS_MODE != "gemini":
+        warmup_local_tts()
 
     print(f"Digivoc Phase 5 listening on {port} @ {args.baud} baud (Ctrl+C to stop)...")
     print("Hold GPIO 10 button on ESP32-S3 to ask a question.")
