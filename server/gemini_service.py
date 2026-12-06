@@ -35,7 +35,8 @@ SYSTEM_PROMPT = (
     "2) Identify the spoken language as one of: English, Tamil, or Hindi. "
     "3) Write Hindi strictly in Devanagari script and Tamil strictly in Tamil script — never romanized. "
     "4) Give a clear, accurate, child-safe answer in that exact same language: "
-    "give the direct fact first, use simple words for a 7th grader, and use at most 2 short sentences. "
+    "give the direct fact first, use simple words for a 7th grader, and use at most 2 short sentences "
+    "(about 25 words each). "
     "5) If the question is unclear or cannot be heard properly, politely ask the user to repeat it."
 )
 
@@ -167,7 +168,8 @@ def analyze_audio(wav_bytes: bytes) -> VoiceAnswer:
                 types.Part.from_bytes(data=wav_bytes, mime_type="audio/wav"),
                 "Transcribe this question, detect the language (English, Tamil, or Hindi), "
                 "write Hindi in Devanagari and Tamil in Tamil script (never romanized), "
-                "and answer with the direct fact first in at most 2 short, simple sentences for a 7th grader. "
+                "and answer with the direct fact first in at most 2 short, simple sentences "
+                "(about 25 words each) for a 7th grader. "
                 "If unclear, ask to repeat it.",
             ],
             config=types.GenerateContentConfig(

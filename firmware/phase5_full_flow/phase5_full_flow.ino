@@ -29,6 +29,7 @@ int32_t raw32Buf[CHUNK_SAMPLES];
 int16_t pcm16Buf[CHUNK_SAMPLES];
 
 uint32_t stateEnteredAt = 0;
+bool waitingForServer = false;
 
 void recordAndStream() {
   uint32_t tStart = millis();
@@ -58,6 +59,7 @@ void recordAndStream() {
   Serial.flush();
 
   stateEnteredAt = millis();
+  waitingForServer = true;
   oled.setState(STATE_THINKING);
 }
 
@@ -67,13 +69,20 @@ void handleSerialCommands() {
     cmd.trim();
     if (cmd.length() == 0) continue;
 
-    if (cmd == "SPEAKING") {
+    if (cmd == "STARTING") {
+      waitingForServer = false;
+      stateEnteredAt = millis();
+      oled.setState(STATE_THINKING, "STARTING UP...");
+    } else if (cmd == "SPEAKING") {
+      waitingForServer = false;
       stateEnteredAt = millis();
       oled.setState(STATE_SPEAKING);
     } else if (cmd == "IDLE") {
+      waitingForServer = false;
       stateEnteredAt = millis();
       oled.setState(STATE_IDLE);
     } else if (cmd.startsWith("ERROR:")) {
+      waitingForServer = false;
       stateEnteredAt = millis();
       String msg = cmd.substring(6);
       oled.setState(STATE_ERROR, msg.c_str());
@@ -109,7 +118,8 @@ void setup() {
                 MIC_SCK_PIN, MIC_WS_PIN, MIC_SD_PIN, millis() - tI2s);
 
   stateEnteredAt = millis();
-  oled.setState(STATE_IDLE);
+  waitingForServer = false;
+  oled.setState(STATE_THINKING, "STARTING UP...");
 }
 
 void loop() {
@@ -124,14 +134,15 @@ void loop() {
     stateEnteredAt = now;
   }
 
-  // Timeout if laptop bridge doesn't respond
-  if ((st == STATE_THINKING || st == STATE_SPEAKING) && (now - stateEnteredAt) >= SERVER_TIMEOUT_MS) {
+  // Timeout only while waiting for an active request response
+  if (waitingForServer && (now - stateEnteredAt) >= SERVER_TIMEOUT_MS) {
+    waitingForServer = false;
     oled.setState(STATE_ERROR, "NO SERVER");
     stateEnteredAt = now;
   }
 
-  // Only accept button presses in IDLE (ignore during THINKING / SPEAKING)
-  if (oled.state() == STATE_IDLE && digitalRead(BUTTON_PIN) == LOW) {
+  // Only accept button presses in IDLE (ignore during STARTING UP / THINKING / SPEAKING)
+  if (!waitingForServer && oled.state() == STATE_IDLE && digitalRead(BUTTON_PIN) == LOW) {
     delay(30);
     if (digitalRead(BUTTON_PIN) == LOW) {
       recordAndStream();
