@@ -1,18 +1,15 @@
-// Phase 4 test: INMP441 mic test only (no speaker output)
-// - Hold GPIO 10 button (max 8 s) -> stream 16 kHz 16-bit mono PCM to server /mic-test
+// Phase 4 test: INMP441 mic test over USB Serial cable (no Wi-Fi needed)
+// - Hold GPIO 10 button (max 8 s) -> stream 16 kHz 16-bit mono PCM over USB Serial
 // - Shows live audio level meter on SSD1306 OLED (SDA=1, SCL=2)
-// - Server saves mic_test_latest.wav on the laptop for listening
+// - Laptop script server/mic_test_serial.py saves mic_test_latest.wav for listening
 //
-// Copy ../secrets.h.example to secrets.h inside this folder (or ../secrets.h)
-// and fill in WIFI_SSID, WIFI_PASSWORD, SERVER_HOST, SERVER_PORT.
+// Arduino IDE: Tools -> USB CDC On Boot -> Enabled
 
 #include <Arduino.h>
-#include <WiFi.h>
 #include <ESP_I2S.h>
 #include <Wire.h>
 #include <Adafruit_GFX.h>
 #include <Adafruit_SSD1306.h>
-#include "secrets.h"
 
 #define MIC_SCK_PIN   4
 #define MIC_WS_PIN    5
@@ -59,69 +56,12 @@ void drawScreen(const char* title, const char* line1, const char* line2, int lev
   display.display();
 }
 
-bool connectWiFi() {
-  uint32_t t0 = millis();
-  WiFi.mode(WIFI_STA);
-  WiFi.setSleep(false);
-  WiFi.setAutoReconnect(true);
-  WiFi.begin(WIFI_SSID, WIFI_PASSWORD);
-  drawScreen("PHASE 4: MIC TEST", "Connecting WiFi...", WIFI_SSID);
-
-  uint32_t start = millis();
-  while (WiFi.status() != WL_CONNECTED && (millis() - start) < 15000) {
-    delay(250);
-  }
-  if (WiFi.status() != WL_CONNECTED) {
-    Serial.printf("[wifi] Connect FAILED (status=%d) after %lu ms\n",
-                  (int)WiFi.status(), millis() - t0);
-    char errLine[32];
-    snprintf(errLine, sizeof(errLine), "Status=%d (2.4GHz?)", (int)WiFi.status());
-    drawScreen("PHASE 4: WIFI ERR", errLine, "Check secrets.h");
-    return false;
-  }
-  Serial.printf("[wifi] Connected: %s in %lu ms\n",
-                WiFi.localIP().toString().c_str(), millis() - t0);
-  return true;
-}
-
-void sendChunk(WiFiClient& client, const uint8_t* data, size_t len) {
-  char hdr[16];
-  snprintf(hdr, sizeof(hdr), "%x\r\n", (unsigned)len);
-  client.write((const uint8_t*)hdr, strlen(hdr));
-  client.write(data, len);
-  client.write((const uint8_t*)"\r\n", 2);
-}
-
-void recordAndStream() {
+void recordAndStreamUSB() {
   uint32_t tStart = millis();
-  if (WiFi.status() != WL_CONNECTED && !connectWiFi()) {
-    return;
-  }
-
-  WiFiClient client;
-  uint32_t tConn = millis();
-  if (!client.connect(SERVER_HOST, SERVER_PORT)) {
-    Serial.printf("[http] Connect to %s:%d FAILED (%lu ms)\n",
-                  SERVER_HOST, SERVER_PORT, millis() - tConn);
-    drawScreen("PHASE 4: ERROR", "Server unreachable", SERVER_HOST);
-    delay(1500);
-    return;
-  }
-  Serial.printf("[http] Connected to %s:%d in %lu ms\n",
-                SERVER_HOST, SERVER_PORT, millis() - tConn);
-
-  client.printf(
-    "POST /mic-test HTTP/1.1\r\n"
-    "Host: %s:%d\r\n"
-    "Content-Type: application/octet-stream\r\n"
-    "X-Sample-Rate: %d\r\n"
-    "Transfer-Encoding: chunked\r\n"
-    "Connection: close\r\n\r\n",
-    SERVER_HOST, SERVER_PORT, SAMPLE_RATE
-  );
-
   size_t totalBytes = 0;
   uint32_t lastOledMs = 0;
+
+  Serial.print("START\n");
 
   while (digitalRead(BUTTON_PIN) == LOW && (millis() - tStart) < MAX_RECORD_MS) {
     size_t bytesRead = i2sIn.readBytes((char*)raw32Buf, sizeof(raw32Buf));
@@ -140,7 +80,8 @@ void recordAndStream() {
     }
 
     size_t outBytes = samplesRead * sizeof(int16_t);
-    sendChunk(client, (const uint8_t*)pcm16Buf, outBytes);
+    Serial.printf("DATA:%u\n", (unsigned)outBytes);
+    Serial.write((const uint8_t*)pcm16Buf, outBytes);
     totalBytes += outBytes;
 
     uint32_t now = millis();
@@ -149,41 +90,44 @@ void recordAndStream() {
       int levelPct = (int)((peak * 100L) / 16000L);
       char timeLine[32];
       snprintf(timeLine, sizeof(timeLine), "Rec: %.1fs / 8.0s", (now - tStart) / 1000.0f);
-      drawScreen("MIC RECORDING...", timeLine, "Release to save", levelPct);
+      drawScreen("MIC RECORDING (USB)", timeLine, "Release to save", levelPct);
     }
   }
 
-  // End chunked HTTP body
-  client.write((const uint8_t*)"0\r\n\r\n", 5);
+  Serial.print("END\n");
+  Serial.flush();
+
   uint32_t recMs = millis() - tStart;
+  drawScreen("WAITING LAPTOP...", "Saving WAV...", "");
 
-  uint32_t tResp = millis();
-  String statusLine = client.readStringUntil('\n');
-  statusLine.trim();
-  while (client.connected() && client.available()) {
-    client.read();
+  // Wait up to 3s for laptop confirmation
+  uint32_t tWait = millis();
+  String ack = "";
+  while ((millis() - tWait) < 3000) {
+    if (Serial.available()) {
+      ack = Serial.readStringUntil('\n');
+      ack.trim();
+      if (ack.startsWith("SAVED:")) break;
+    }
+    delay(10);
   }
-  client.stop();
 
-  Serial.printf("[mic] Streamed %u bytes in %lu ms | Server: %s (%lu ms)\n",
-                (unsigned)totalBytes, recMs, statusLine.c_str(), millis() - tResp);
-
-  if (statusLine.indexOf("200") >= 0) {
+  if (ack.startsWith("SAVED:")) {
     char msg1[32], msg2[32];
-    snprintf(msg1, sizeof(msg1), "Saved %.1fs WAV", totalBytes / (float)(SAMPLE_RATE * 2));
-    snprintf(msg2, sizeof(msg2), "%u bytes OK", (unsigned)totalBytes);
+    snprintf(msg1, sizeof(msg1), "Saved %ss WAV", ack.substring(6).c_str());
+    snprintf(msg2, sizeof(msg2), "%u B in %lu ms", (unsigned)totalBytes, recMs);
     drawScreen("PHASE 4: SAVED", msg1, msg2);
     delay(2000);
   } else {
-    drawScreen("PHASE 4: ERROR", "Upload failed", statusLine.c_str());
+    drawScreen("PHASE 4: NO ACK", "Run mic_test_serial", "on laptop first");
     delay(2000);
   }
 }
 
 void setup() {
-  Serial.begin(115200);
+  Serial.begin(921600);
   delay(800);
-  Serial.println("\n=== Digivoc Phase 4: Mic Test ===");
+  Serial.println("[boot] Digivoc Phase 4: USB Serial Mic Test");
 
   bool hasPsram = psramFound();
   Serial.printf("[boot] PSRAM: %s (%u bytes), Free heap: %u bytes\n",
@@ -205,26 +149,18 @@ void setup() {
   Serial.printf("[i2s] INMP441 ready (SCK=%d WS=%d SD=%d, 16kHz 32b LEFT) in %lu ms\n",
                 MIC_SCK_PIN, MIC_WS_PIN, MIC_SD_PIN, millis() - tI2s);
 
-  while (!connectWiFi()) {
-    delay(3000);
-  }
-  char ipLine[32];
-  snprintf(ipLine, sizeof(ipLine), "IP:%s", WiFi.localIP().toString().c_str());
-  drawScreen("PHASE 4: READY", ipLine, "Hold GPIO10 to rec");
+  drawScreen("PHASE 4: USB READY", "Run mic_test_serial", "Hold GPIO10 to rec");
 }
 
 void loop() {
   if (digitalRead(BUTTON_PIN) == LOW) {
     delay(30);
     if (digitalRead(BUTTON_PIN) == LOW) {
-      recordAndStream();
-      // Wait for button release if 8s max hit
+      recordAndStreamUSB();
       while (digitalRead(BUTTON_PIN) == LOW) {
         delay(20);
       }
-      char ipLine[32];
-      snprintf(ipLine, sizeof(ipLine), "IP:%s", WiFi.localIP().toString().c_str());
-      drawScreen("PHASE 4: READY", ipLine, "Hold GPIO10 to rec");
+      drawScreen("PHASE 4: USB READY", "Run mic_test_serial", "Hold GPIO10 to rec");
     }
   }
   delay(10);
