@@ -62,6 +62,8 @@ void drawScreen(const char* title, const char* line1, const char* line2, int lev
 bool connectWiFi() {
   uint32_t t0 = millis();
   WiFi.mode(WIFI_STA);
+  WiFi.setSleep(false);
+  WiFi.setAutoReconnect(true);
   WiFi.begin(WIFI_SSID, WIFI_PASSWORD);
   drawScreen("PHASE 4: MIC TEST", "Connecting WiFi...", WIFI_SSID);
 
@@ -70,8 +72,11 @@ bool connectWiFi() {
     delay(250);
   }
   if (WiFi.status() != WL_CONNECTED) {
-    Serial.printf("[wifi] Connect FAILED after %lu ms\n", millis() - t0);
-    drawScreen("PHASE 4: ERROR", "WiFi failed!", "Check secrets.h");
+    Serial.printf("[wifi] Connect FAILED (status=%d) after %lu ms\n",
+                  (int)WiFi.status(), millis() - t0);
+    char errLine[32];
+    snprintf(errLine, sizeof(errLine), "Status=%d (2.4GHz?)", (int)WiFi.status());
+    drawScreen("PHASE 4: WIFI ERR", errLine, "Check secrets.h");
     return false;
   }
   Serial.printf("[wifi] Connected: %s in %lu ms\n",
@@ -200,8 +205,12 @@ void setup() {
   Serial.printf("[i2s] INMP441 ready (SCK=%d WS=%d SD=%d, 16kHz 32b LEFT) in %lu ms\n",
                 MIC_SCK_PIN, MIC_WS_PIN, MIC_SD_PIN, millis() - tI2s);
 
-  connectWiFi();
-  drawScreen("PHASE 4: READY", "Hold GPIO10 btn", "to record & send");
+  while (!connectWiFi()) {
+    delay(3000);
+  }
+  char ipLine[32];
+  snprintf(ipLine, sizeof(ipLine), "IP:%s", WiFi.localIP().toString().c_str());
+  drawScreen("PHASE 4: READY", ipLine, "Hold GPIO10 to rec");
 }
 
 void loop() {
@@ -213,7 +222,9 @@ void loop() {
       while (digitalRead(BUTTON_PIN) == LOW) {
         delay(20);
       }
-      drawScreen("PHASE 4: READY", "Hold GPIO10 btn", "to record & send");
+      char ipLine[32];
+      snprintf(ipLine, sizeof(ipLine), "IP:%s", WiFi.localIP().toString().c_str());
+      drawScreen("PHASE 4: READY", ipLine, "Hold GPIO10 to rec");
     }
   }
   delay(10);
