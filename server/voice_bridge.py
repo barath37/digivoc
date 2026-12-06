@@ -15,11 +15,13 @@ import sounddevice as sd
 
 from gemini_service import (
     DEFAULT_TTS_SAMPLE_RATE,
+    STT_MODE,
     TTS_MODE,
     analyze_audio,
     pcm_to_wav,
     synthesize_speech_with_fallback,
 )
+from local_stt import warmup_local_stt
 from local_tts import warmup_local_tts
 
 FILLERS_DIR = Path(__file__).resolve().parent / "fillers"
@@ -220,7 +222,9 @@ def main() -> None:
         if not (FILLERS_DIR / f"{lang}.pcm").exists():
             print(f"[warn] Filler clip missing: fillers/{lang}.pcm (run generate_fillers.py)")
 
-    print("STARTING UP... Warming up local TTS...")
+    print("STARTING UP... Warming up local models...")
+    if STT_MODE != "gemini":
+        warmup_local_stt()
     if TTS_MODE != "gemini":
         warmup_local_tts()
 

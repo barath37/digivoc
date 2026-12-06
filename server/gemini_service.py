@@ -24,6 +24,7 @@ LLM_MODEL = "gemini-3.5-flash-lite"
 TTS_MODEL = "gemini-3.8-flash-lite-tts"
 DEFAULT_VOICE = "Kore"
 DEFAULT_TTS_SAMPLE_RATE = 24000
+STT_MODE: Literal["auto", "gemini", "local"] = os.getenv("STT_MODE", "auto").strip().lower()  # type: ignore[assignment]
 TTS_MODE: Literal["auto", "gemini", "local"] = os.getenv("TTS_MODE", "auto").strip().lower()  # type: ignore[assignment]
 
 SupportedLanguage = Literal["English", "Tamil", "Hindi"]
@@ -43,6 +44,8 @@ SYSTEM_PROMPT = (
 T = TypeVar("T")
 _key_lock = threading.Lock()
 _active_key_index = 0
+_stt_lock = threading.Lock()
+_gemini_stt_disabled = False
 _tts_lock = threading.Lock()
 _gemini_tts_disabled = False
 
@@ -157,7 +160,62 @@ def extract_raw_pcm(audio_bytes: bytes, default_rate: int = DEFAULT_TTS_SAMPLE_R
     return audio_bytes, default_rate
 
 
-def analyze_audio(wav_bytes: bytes) -> VoiceAnswer:
+def _answer_via_gemini_text(transcript: str, language: SupportedLanguage) -> str:
+    def _call(api_key: str) -> str:
+        client = create_llm_client(api_key)
+        response = client.models.generate_content(
+            model=LLM_MODEL,
+            contents=(
+                f"Question ({language}): {transcript}\n"
+                f"Answer in {language} (Tamil in Tamil script, Hindi in Devanagari, never romanized). "
+                "Give the direct fact first in at most 2 short, simple sentences (about 25 words each) "
+                "for a 7th grader. If unclear, ask to repeat it."
+            ),
+            config=types.GenerateContentConfig(
+                system_instruction=SYSTEM_PROMPT,
+                temperature=0.2,
+            ),
+        )
+        if not response.text:
+            raise RuntimeError("Empty text response from Gemini.")
+        return response.text.strip()
+
+    return _run_with_key_fallback(_call)
+
+
+def _answer_via_ollama(transcript: str, language: SupportedLanguage) -> str:
+    import httpx
+
+    base_url = os.getenv("OLLAMA_URL", "http://127.0.0.1:11434").rstrip("/")
+    model = os.getenv("OLLAMA_MODEL", "").strip()
+    with httpx.Client(timeout=30.0) as client:
+        if not model:
+            tags = client.get(f"{base_url}/api/tags")
+            tags.raise_for_status()
+            models = [m["name"] for m in tags.json().get("models", [])]
+            if not models:
+                raise RuntimeError("No local Ollama models installed.")
+            model = models[0]
+        prompt = (
+            f"You are a friendly, child-safe 7th grade science demo assistant. "
+            f"Answer this {language} question in {language} "
+            "(Hindi in Devanagari, Tamil in Tamil script, never romanized), "
+            "direct fact first, at most 2 short simple sentences (about 25 words each). "
+            f"If unclear, ask to repeat it.\n\nQuestion: {transcript}"
+        )
+        resp = client.post(
+            f"{base_url}/api/generate",
+            json={"model": model, "prompt": prompt, "stream": False},
+        )
+        resp.raise_for_status()
+        text = resp.json().get("response", "").strip()
+        if not text:
+            raise RuntimeError("Empty response from Ollama.")
+        print(f"[llm] Answered via local Ollama ({model})")
+        return text
+
+
+def _analyze_audio_gemini(wav_bytes: bytes) -> VoiceAnswer:
     """Run gemini-3.5-flash-lite on WAV audio and return structured transcript, language, answer."""
 
     def _call(api_key: str) -> VoiceAnswer:
@@ -184,6 +242,47 @@ def analyze_audio(wav_bytes: bytes) -> VoiceAnswer:
         return response.parsed
 
     return _run_with_key_fallback(_call)
+
+
+def analyze_audio(wav_bytes: bytes, stt_mode: str | None = None) -> VoiceAnswer:
+    """Transcribe + answer using Gemini first, falling back to local faster-whisper (+ Ollama if needed)."""
+    global _gemini_stt_disabled
+
+    mode = (stt_mode or os.getenv("STT_MODE", STT_MODE)).strip().lower()
+    if mode not in ("auto", "gemini", "local"):
+        raise ValueError(f"Invalid STT_MODE={mode!r}; expected 'auto', 'gemini', or 'local'.")
+
+    with _stt_lock:
+        gemini_disabled = _gemini_stt_disabled
+
+    if mode != "local" and (mode == "gemini" or not gemini_disabled):
+        try:
+            return _analyze_audio_gemini(wav_bytes)
+        except Exception as exc:
+            if mode == "gemini":
+                raise
+            if _is_quota_or_auth_error(exc):
+                with _stt_lock:
+                    _gemini_stt_disabled = True
+                print("[stt] Gemini hit 429/403; falling back to local faster-whisper for rest of session.")
+            else:
+                print(f"[stt] Gemini audio failed ({exc}); falling back to local faster-whisper.")
+
+    from local_stt import transcribe_local_audio
+
+    transcript, language = transcribe_local_audio(wav_bytes)
+    if not transcript:
+        raise RuntimeError("Local STT heard no speech.")
+
+    try:
+        if not _gemini_stt_disabled:
+            answer = _answer_via_gemini_text(transcript, language)
+            return VoiceAnswer(transcript=transcript, language=language, answer=answer)
+    except Exception as exc:
+        print(f"[llm] Gemini text failed ({exc}); trying local Ollama.")
+
+    answer = _answer_via_ollama(transcript, language)
+    return VoiceAnswer(transcript=transcript, language=language, answer=answer)
 
 
 def _is_quota_or_auth_error(exc: Exception) -> bool:
