@@ -60,7 +60,7 @@ def get_api_keys() -> list[str]:
     candidates: list[str] = []
     primary = os.getenv("GEMINI_API_KEY") or os.getenv("GOOGLE_API_KEY")
     if primary:
-        candidates.append(primary.strip())
+        candidates.extend(k.strip() for k in primary.split(","))
 
     multi = os.getenv("GEMINI_API_KEYS", "")
     if multi:
