@@ -154,6 +154,11 @@ def resample_pcm_float(audio: np.ndarray, src_rate: int, dst_rate: int) -> np.nd
 
 def _to_pcm16_bytes(waveform: np.ndarray, src_rate: int, target_sample_rate: int) -> bytes:
     resampled = resample_pcm_float(waveform, src_rate, target_sample_rate)
+    # Normalize loudness so Tamil/Hindi match English volume without amplifying silence
+    peak = float(np.max(np.abs(resampled))) if len(resampled) > 0 else 0.0
+    if peak > 1e-4:
+        gain = min(0.85 / peak, 6.0)
+        resampled = resampled * gain
     clipped = np.clip(resampled, -1.0, 1.0)
     return (clipped * 32767.0).astype("<i2").tobytes()
 
