@@ -57,6 +57,10 @@ class VoiceAnswer(BaseModel):
 
     transcript: str = Field(description="Accurate transcription of the user's spoken question.")
     language: SupportedLanguage = Field(description="Spoken language: English, Tamil, or Hindi.")
+    is_name_question: bool = Field(
+        default=False,
+        description="True only if the user is asking for the assistant's name (e.g. 'what is your name').",
+    )
     answer: str = Field(
         description="Child-safe answer in the detected language, at most 2 short sentences."
     )
@@ -160,6 +164,14 @@ def extract_raw_pcm(audio_bytes: bytes, default_rate: int = DEFAULT_TTS_SAMPLE_R
             frames = wf.readframes(wf.getnframes())
             return frames, rate
     return audio_bytes, default_rate
+
+
+def _is_name_question_text(transcript: str) -> bool:
+    t = transcript.lower()
+    return any(
+        k in t
+        for k in ("your name", "who are you", "आपका नाम", "तुम्हारा नाम", "नाम क्या", "பெயர்", "பேர் என்ன")
+    )
 
 
 def _answer_via_gemini_text(transcript: str, language: SupportedLanguage) -> str:
@@ -277,15 +289,26 @@ def analyze_audio(wav_bytes: bytes, stt_mode: str | None = None) -> VoiceAnswer:
     if not transcript:
         raise RuntimeError("Local STT heard no speech.")
 
+    is_name = _is_name_question_text(transcript)
     try:
         if not _gemini_stt_disabled:
             answer = _answer_via_gemini_text(transcript, language)
-            return VoiceAnswer(transcript=transcript, language=language, answer=answer)
+            return VoiceAnswer(
+                transcript=transcript,
+                language=language,
+                is_name_question=is_name,
+                answer=answer,
+            )
     except Exception as exc:
         print(f"[llm] Gemini text failed ({exc}); trying local Ollama.")
 
     answer = _answer_via_ollama(transcript, language)
-    return VoiceAnswer(transcript=transcript, language=language, answer=answer)
+    return VoiceAnswer(
+        transcript=transcript,
+        language=language,
+        is_name_question=is_name,
+        answer=answer,
+    )
 
 
 def _is_quota_or_auth_error(exc: Exception) -> bool:

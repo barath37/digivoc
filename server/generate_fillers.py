@@ -17,6 +17,12 @@ FILLER_PHRASES: dict[str, str] = {
     "Hindi": "हम्म, मुझे थोड़ा सोचने दो!",
 }
 
+NAME_PHRASES: dict[str, str] = {
+    "English": "My name is Jarvis!",
+    "Tamil": "என் பெயர் ஜார்விஸ்!",
+    "Hindi": "मेरा नाम जार्विस है!",
+}
+
 
 def main() -> None:
     parser = argparse.ArgumentParser(description="Generate 'let me think' filler clips.")
@@ -53,6 +59,31 @@ def main() -> None:
         }
         print(
             f"[filler] {lang} ({provider}): {len(pcm_bytes)} bytes @ {sample_rate} Hz "
+            f"({duration_s:.2f}s) in {elapsed_ms:.0f} ms -> {pcm_path.name}"
+        )
+
+    for lang, phrase in NAME_PHRASES.items():
+        t0 = time.perf_counter()
+        pcm_bytes, sample_rate, provider = synthesize_speech_with_fallback(
+            phrase, language=lang, tts_mode=args.mode
+        )
+        elapsed_ms = (time.perf_counter() - t0) * 1000
+
+        pcm_path = FILLERS_DIR / f"name_{lang.lower()}.pcm"
+        wav_path = FILLERS_DIR / f"name_{lang.lower()}.wav"
+        pcm_path.write_bytes(pcm_bytes)
+        wav_path.write_bytes(pcm_to_wav(pcm_bytes, sample_rate=sample_rate))
+
+        duration_s = len(pcm_bytes) / (sample_rate * 2)
+        meta[f"name_{lang}"] = {
+            "phrase": phrase,
+            "provider": provider,
+            "sample_rate": sample_rate,
+            "bytes": len(pcm_bytes),
+            "duration_ms": round(duration_s * 1000),
+        }
+        print(
+            f"[name] {lang} ({provider}): {len(pcm_bytes)} bytes @ {sample_rate} Hz "
             f"({duration_s:.2f}s) in {elapsed_ms:.0f} ms -> {pcm_path.name}"
         )
 

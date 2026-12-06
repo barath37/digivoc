@@ -101,8 +101,25 @@ def handle_utterance(ser: serial.Serial, pcm_bytes: bytes, recv_ms: float) -> No
     llm_ms = (time.perf_counter() - t_llm0) * 1000
     print(
         f"[llm] {llm_ms:.0f} ms | lang={result.language} | "
+        f"name_q={result.is_name_question} | "
         f"transcript={result.transcript!r} | answer={result.answer!r}"
     )
+
+    # Fast-path when asked the assistant's name: skip "let me think" filler and go straight to SPEAKING
+    if result.is_name_question:
+        name_path = FILLERS_DIR / f"name_{result.language.lower()}.pcm"
+        if name_path.exists():
+            send_cmd(ser, "SPEAKING")
+            first_audio_ms = (time.perf_counter() - t_start) * 1000
+            print(f"[audio] time_to_first_audio={first_audio_ms:.0f} ms (instant name reply)")
+            speak_ms = play_pcm_with_silence(name_path.read_bytes(), DEFAULT_TTS_SAMPLE_RATE)
+            send_cmd(ser, "IDLE")
+            total_ms = (time.perf_counter() - t_start) * 1000
+            print(
+                f"[done] tts=prebuilt-name recv={recv_ms:.0f}ms llm={llm_ms:.0f}ms "
+                f"first_audio={first_audio_ms:.0f}ms speak={speak_ms:.0f}ms total={total_ms:.0f}ms"
+            )
+            return
 
     sentences = split_sentences(result.answer, max_sentences=2)
     if not sentences:
