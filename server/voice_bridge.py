@@ -17,7 +17,7 @@ from gemini_service import (
     DEFAULT_TTS_SAMPLE_RATE,
     analyze_audio,
     pcm_to_wav,
-    synthesize_speech,
+    synthesize_speech_with_fallback,
 )
 
 FILLERS_DIR = Path(__file__).resolve().parent / "fillers"
@@ -92,7 +92,7 @@ def handle_utterance(ser: serial.Serial, pcm_bytes: bytes, recv_ms: float) -> No
     # 2. Start TTS in background while playing pre-generated "let me think" clip
     t_tts0 = time.perf_counter()
     with ThreadPoolExecutor(max_workers=1) as pool:
-        tts_future = pool.submit(synthesize_speech, result.answer)
+        tts_future = pool.submit(synthesize_speech_with_fallback, result.answer, result.language)
 
         filler_path = FILLERS_DIR / f"{result.language.lower()}.pcm"
         filler_ms = 0.0
@@ -103,9 +103,9 @@ def handle_utterance(ser: serial.Serial, pcm_bytes: bytes, recv_ms: float) -> No
             print(f"[warn] Missing filler {filler_path}; run generate_fillers.py")
 
         try:
-            ans_pcm, ans_rate = tts_future.result()
+            ans_pcm, ans_rate, tts_provider = tts_future.result()
         except Exception as exc:
-            print(f"[error] Gemini TTS failed: {exc}")
+            print(f"[error] All TTS providers failed: {exc}")
             send_cmd(ser, "ERROR:TTS FAIL")
             return
     tts_total_ms = (time.perf_counter() - t_tts0) * 1000
@@ -122,8 +122,9 @@ def handle_utterance(ser: serial.Serial, pcm_bytes: bytes, recv_ms: float) -> No
     send_cmd(ser, "IDLE")
     total_ms = (time.perf_counter() - t_start) * 1000
     print(
-        f"[done] recv={recv_ms:.0f}ms llm={llm_ms:.0f}ms filler={filler_ms:.0f}ms "
-        f"tts+filler={tts_total_ms:.0f}ms speak={speak_ms:.0f}ms total={total_ms:.0f}ms"
+        f"[done] tts={tts_provider} recv={recv_ms:.0f}ms llm={llm_ms:.0f}ms "
+        f"filler={filler_ms:.0f}ms tts+filler={tts_total_ms:.0f}ms "
+        f"speak={speak_ms:.0f}ms total={total_ms:.0f}ms"
     )
 
 

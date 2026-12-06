@@ -5,6 +5,7 @@ from __future__ import annotations
 import io
 import os
 import threading
+import time
 import wave
 from pathlib import Path
 from typing import Callable, Literal, TypeVar
@@ -23,6 +24,7 @@ LLM_MODEL = "gemini-3.5-flash-lite"
 TTS_MODEL = "gemini-3.8-flash-lite-tts"
 DEFAULT_VOICE = "Kore"
 DEFAULT_TTS_SAMPLE_RATE = 24000
+TTS_MODE: Literal["auto", "gemini", "local"] = os.getenv("TTS_MODE", "auto").strip().lower()  # type: ignore[assignment]
 
 SupportedLanguage = Literal["English", "Tamil", "Hindi"]
 
@@ -40,6 +42,8 @@ SYSTEM_PROMPT = (
 T = TypeVar("T")
 _key_lock = threading.Lock()
 _active_key_index = 0
+_tts_lock = threading.Lock()
+_gemini_tts_disabled = False
 
 
 class VoiceAnswer(BaseModel):
@@ -180,6 +184,57 @@ def analyze_audio(wav_bytes: bytes) -> VoiceAnswer:
     return _run_with_key_fallback(_call)
 
 
+def _is_quota_or_auth_error(exc: Exception) -> bool:
+    msg = str(exc)
+    return any(tok in msg for tok in ("429", "RESOURCE_EXHAUSTED", "403", "PERMISSION_DENIED"))
+
+
+def synthesize_speech_with_fallback(
+    text: str,
+    language: str = "English",
+    tts_mode: str | None = None,
+    voice_name: str = DEFAULT_VOICE,
+) -> tuple[bytes, int, str]:
+    """Synthesize speech according to TTS_MODE ('auto', 'gemini', or 'local').
+
+    Returns (pcm_bytes, sample_rate, provider_name).
+    """
+    global _gemini_tts_disabled
+
+    mode = (tts_mode or os.getenv("TTS_MODE", TTS_MODE)).strip().lower()
+    if mode not in ("auto", "gemini", "local"):
+        raise ValueError(f"Invalid TTS_MODE={mode!r}; expected 'auto', 'gemini', or 'local'.")
+
+    if mode == "local":
+        from local_tts import synthesize_local_speech
+
+        return synthesize_local_speech(text, language, target_sample_rate=DEFAULT_TTS_SAMPLE_RATE)
+
+    with _tts_lock:
+        gemini_disabled = _gemini_tts_disabled
+
+    if mode == "gemini" or not gemini_disabled:
+        t0 = time.perf_counter()
+        try:
+            pcm_bytes, rate = synthesize_speech(text, voice_name=voice_name)
+            elapsed_ms = (time.perf_counter() - t0) * 1000
+            print(f"[tts] provider={TTS_MODEL} bytes={len(pcm_bytes)} time={elapsed_ms:.0f} ms")
+            return pcm_bytes, rate, TTS_MODEL
+        except Exception as exc:
+            if mode == "gemini":
+                raise
+            if _is_quota_or_auth_error(exc):
+                with _tts_lock:
+                    _gemini_tts_disabled = True
+                print("[tts] Gemini TTS hit 429/403; falling back to local MMS-TTS for rest of session.")
+            else:
+                print(f"[tts] Gemini TTS failed ({exc}); falling back to local MMS-TTS.")
+
+    from local_tts import synthesize_local_speech
+
+    return synthesize_local_speech(text, language, target_sample_rate=DEFAULT_TTS_SAMPLE_RATE)
+
+
 def synthesize_speech(text: str, voice_name: str = DEFAULT_VOICE) -> tuple[bytes, int]:
     """Generate speech via gemini-3.8-flash-lite-tts and return (raw_pcm_bytes, sample_rate)."""
 
@@ -208,3 +263,54 @@ def synthesize_speech(text: str, voice_name: str = DEFAULT_VOICE) -> tuple[bytes
         raise RuntimeError("TTS response contained no inline audio data.")
 
     return _run_with_key_fallback(_call)
+
+
+def _is_quota_or_auth_error(exc: Exception) -> bool:
+    msg = str(exc)
+    return any(tok in msg for tok in ("429", "RESOURCE_EXHAUSTED", "403", "PERMISSION_DENIED"))
+
+
+def synthesize_speech_with_fallback(
+    text: str,
+    language: str = "English",
+    tts_mode: str | None = None,
+    voice_name: str = DEFAULT_VOICE,
+) -> tuple[bytes, int, str]:
+    """Synthesize speech according to TTS_MODE ('auto', 'gemini', or 'local').
+
+    Returns (pcm_bytes, sample_rate, provider_name).
+    """
+    global _gemini_tts_disabled
+
+    mode = (tts_mode or os.getenv("TTS_MODE", TTS_MODE)).strip().lower()
+    if mode not in ("auto", "gemini", "local"):
+        raise ValueError(f"Invalid TTS_MODE={mode!r}; expected 'auto', 'gemini', or 'local'.")
+
+    if mode == "local":
+        from local_tts import synthesize_local_speech
+
+        return synthesize_local_speech(text, language, target_sample_rate=DEFAULT_TTS_SAMPLE_RATE)
+
+    with _tts_lock:
+        gemini_disabled = _gemini_tts_disabled
+
+    if mode == "gemini" or not gemini_disabled:
+        t0 = time.perf_counter()
+        try:
+            pcm_bytes, rate = synthesize_speech(text, voice_name=voice_name)
+            elapsed_ms = (time.perf_counter() - t0) * 1000
+            print(f"[tts] provider={TTS_MODEL} bytes={len(pcm_bytes)} time={elapsed_ms:.0f} ms")
+            return pcm_bytes, rate, TTS_MODEL
+        except Exception as exc:
+            if mode == "gemini":
+                raise
+            if _is_quota_or_auth_error(exc):
+                with _tts_lock:
+                    _gemini_tts_disabled = True
+                print("[tts] Gemini TTS hit 429/403; falling back to local MMS-TTS for rest of session.")
+            else:
+                print(f"[tts] Gemini TTS failed ({exc}); falling back to local MMS-TTS.")
+
+    from local_tts import synthesize_local_speech
+
+    return synthesize_local_speech(text, language, target_sample_rate=DEFAULT_TTS_SAMPLE_RATE)

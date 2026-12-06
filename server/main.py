@@ -18,7 +18,7 @@ from gemini_service import (
     VoiceAnswer,
     analyze_audio,
     pcm_to_wav,
-    synthesize_speech,
+    synthesize_speech_with_fallback,
 )
 
 FILLERS_DIR = Path(__file__).resolve().parent / "fillers"
@@ -118,7 +118,10 @@ async def ask(request: Request) -> JSONResponse:
     request_id = uuid.uuid4().hex[:12]
 
     async def _run_tts() -> tuple[bytes, int]:
-        return await asyncio.to_thread(synthesize_speech, result.answer)
+        pcm_bytes, sample_rate, _provider = await asyncio.to_thread(
+            synthesize_speech_with_fallback, result.answer, result.language
+        )
+        return pcm_bytes, sample_rate
 
     _pending_tts[request_id] = PendingTTS(
         task=asyncio.create_task(_run_tts()),
