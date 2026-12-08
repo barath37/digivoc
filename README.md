@@ -45,6 +45,24 @@ Hold the button, ask a question in any of the three languages, watch the **OLED 
 
 ---
 
+## Models & Download Links
+
+All local models download automatically on first run (or when running `generate_fillers.py`), or you can inspect/accept terms directly at the links below:
+
+| Role | Model | Source / Link |
+| :--- | :--- | :--- |
+| **Cloud STT + LLM** | `gemini-3.5-flash-lite` | [Google AI Studio](https://aistudio.google.com/) |
+| **Cloud TTS** | `gemini-3.8-flash-lite-tts` | [Google AI Studio](https://aistudio.google.com/) |
+| **Local TTS (Primary, Female)** | `ai4bharat/indic-parler-tts` *(gated — accept terms & set `HF_TOKEN`)* | [Hugging Face](https://huggingface.co/ai4bharat/indic-parler-tts) |
+| **Local TTS Text Encoder** | `google/flan-t5-large` *(auto-fetched by Indic Parler-TTS)* | [Hugging Face](https://huggingface.co/google/flan-t5-large) |
+| **Local STT (Fallback)** | `Systran/faster-whisper-small` | [Hugging Face](https://huggingface.co/Systran/faster-whisper-small) |
+| **Local TTS (Backup — English)** | `facebook/mms-tts-eng` | [Hugging Face](https://huggingface.co/facebook/mms-tts-eng) |
+| **Local TTS (Backup — Hindi)** | `facebook/mms-tts-hin` | [Hugging Face](https://huggingface.co/facebook/mms-tts-hin) |
+| **Local TTS (Backup — Tamil)** | `facebook/mms-tts-tam` | [Hugging Face](https://huggingface.co/facebook/mms-tts-tam) |
+| **Local LLM (Offline Fallback)** | Any installed Ollama model *(optional)* | [Ollama Download](https://ollama.com/download) |
+
+---
+
 ## Setup & Run
 
 ### 1. Firmware (ESP32-S3 Super Mini)
