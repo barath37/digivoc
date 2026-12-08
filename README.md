@@ -71,8 +71,8 @@ Hold the button, ask a question in any of the three languages, watch the **OLED 
    HF_TOKEN=hf_your_token_here
    STT_MODE=auto
    TTS_MODE=auto
-   LOCAL_MODEL_DIR=D:\Ollama\models
    ```
+   *(Local models — `ai4bharat/indic-parler-tts`, `faster-whisper-small`, and `facebook/mms-tts-*` — are downloaded automatically from Hugging Face on first run; set `LOCAL_MODEL_DIR` in `.env` if you want a custom cache folder.)*
 4. Pre-generate the three `"let me think"` filler clips:
    ```bat
    server\.venv\Scripts\python.exe server\generate_fillers.py --mode local
